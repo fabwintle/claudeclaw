@@ -17,7 +17,6 @@ import {
   agentMcpAllowlist,
   agentSystemPrompt,
   TYPING_REFRESH_MS,
-  AGENT_TIMEOUT_MS,
   STREAM_STRATEGY,
 } from './config.js';
 import { clearSession, getRecentConversation, getRecentMemories, getRecentTaskOutputs, getSession, getSessionConversation, logToHiveMind, pinMemory, unpinMemory, setSession, lookupWaChatId, saveWaMessageMap, saveTokenUsage } from './db.js';
@@ -495,11 +494,7 @@ async function handleMessage(ctx: Context, message: string, forceVoiceReply = fa
     const abortCtrl = new AbortController();
     setActiveAbort(chatIdStr, abortCtrl);
 
-    // Auto-abort if the agent runs too long (prevents runaway commands from blocking the bot)
-    const timeoutId = setTimeout(() => {
-      logger.warn({ chatId: chatIdStr, timeoutMs: AGENT_TIMEOUT_MS }, 'Agent query timed out, aborting');
-      abortCtrl.abort();
-    }, AGENT_TIMEOUT_MS);
+    // No auto-timeout. Use /stop in Telegram to manually kill a running query.
 
     // Streaming: send a placeholder message and edit it as text arrives
     let streamMsgId: number | undefined;
@@ -542,7 +537,6 @@ async function handleMessage(ctx: Context, message: string, forceVoiceReply = fa
       agentMcpAllowlist,
     );
 
-    clearTimeout(timeoutId);
     setActiveAbort(chatIdStr, null);
     clearInterval(typingInterval);
 
@@ -551,14 +545,11 @@ async function handleMessage(ctx: Context, message: string, forceVoiceReply = fa
       try { await ctx.api.deleteMessage(chatId, streamMsgId); } catch { /* best effort */ }
     }
 
-    // Handle abort (manual /stop or timeout)
+    // Handle abort (manual /stop)
     if (result.aborted) {
       setProcessing(chatIdStr, false);
-      const msg = result.text === null
-        ? `Timed out after ${Math.round(AGENT_TIMEOUT_MS / 1000)}s. The task may have been too complex or a command got stuck. Try breaking it into smaller steps.`
-        : 'Stopped.';
-      emitChatEvent({ type: 'assistant_message', chatId: chatIdStr, content: msg, source: 'telegram' });
-      await ctx.reply(msg);
+      emitChatEvent({ type: 'assistant_message', chatId: chatIdStr, content: 'Stopped.', source: 'telegram' });
+      await ctx.reply('Stopped.');
       return;
     }
 
@@ -1533,10 +1524,7 @@ async function processDashboardMessage(
 
     const abortCtrl = new AbortController();
     setActiveAbort(chatIdStr, abortCtrl);
-    const dashTimeout = setTimeout(() => {
-      logger.warn({ chatId: chatIdStr, timeoutMs: AGENT_TIMEOUT_MS }, 'Dashboard agent query timed out, aborting');
-      abortCtrl.abort();
-    }, AGENT_TIMEOUT_MS);
+    // No auto-timeout for dashboard queries.
 
     const result = await runAgent(
       fullMessage,
@@ -1549,15 +1537,11 @@ async function processDashboardMessage(
       agentMcpAllowlist,
     );
 
-    clearTimeout(dashTimeout);
     setActiveAbort(chatIdStr, null);
 
-    // Handle abort
+    // Handle abort (manual /stop)
     if (result.aborted) {
-      const msg = result.text === null
-        ? `Timed out after ${Math.round(AGENT_TIMEOUT_MS / 1000)}s. Try breaking the task into smaller steps.`
-        : 'Stopped.';
-      emitChatEvent({ type: 'assistant_message', chatId: chatIdStr, content: msg, source: 'dashboard' });
+      emitChatEvent({ type: 'assistant_message', chatId: chatIdStr, content: 'Stopped.', source: 'dashboard' });
       return;
     }
 
