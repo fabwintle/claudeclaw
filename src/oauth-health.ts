@@ -52,6 +52,13 @@ async function checkOAuthHealth(sender: Sender): Promise<void> {
   const creds = readCredentials();
 
   if (!creds?.claudeAiOauth?.expiresAt) {
+    // On macOS, Claude Code stores credentials in the Keychain, not a file.
+    // Missing file is normal -- skip silently.
+    if (process.platform === 'darwin') {
+      logger.debug('macOS detected, credentials in Keychain -- skipping file check');
+      lastAlertLevel = 'none';
+      return;
+    }
     if (lastAlertLevel !== 'expired') {
       lastAlertLevel = 'expired';
       await sender(
